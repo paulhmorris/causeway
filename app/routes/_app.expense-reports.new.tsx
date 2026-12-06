@@ -1,10 +1,10 @@
 import { render } from "@react-email/render";
 import { IconPaperclip, IconPlus, IconTrash } from "@tabler/icons-react";
+import { ReimbursementRequestEmail } from "emails/reimbursement-request";
 import { useState } from "react";
 import { Form, useActionData, useLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { z } from "zod/v4";
 
-import { ReimbursementRequestEmail } from "emails/reimbursement-request";
 import { PageHeader } from "~/components/common/page-header";
 import { ErrorComponent } from "~/components/error-component";
 import { PageContainer } from "~/components/page-container";
@@ -30,8 +30,8 @@ import {
   type ExpenseLine,
 } from "~/lib/expense-report";
 import { Toasts } from "~/lib/toast.server";
-import { formatCentsAsDollars, getToday } from "~/lib/utils";
-import { ExpenseReportService } from "~/services.server/expense-report";
+import { contactName, formatCentsAsDollars, getToday } from "~/lib/utils";
+import { ExpenseReportError, ExpenseReportService, type ExpenseReportSummary } from "~/services.server/expense-report";
 import { SessionService } from "~/services.server/session";
 import { TransactionService } from "~/services.server/transaction";
 
@@ -85,10 +85,19 @@ export async function action(args: ActionFunctionArgs) {
     return { error: "Your report couldn't be read. Please review the lines and try again." };
   }
 
+  let summary: ExpenseReportSummary;
   try {
-    const summary = await ExpenseReportService.submit({ lines, userId: user.id, orgId });
+    summary = await ExpenseReportService.submit({ lines, userId: user.id, orgId, isMember: user.isMember });
+  } catch (error) {
+    if (error instanceof ExpenseReportError) {
+      return { error: error.message };
+    }
+    logger.error("Error submitting expense report", { error });
+    Sentry.captureException(error, { extra: { userId: user.id, orgId } });
+    return { error: "An unknown error occurred." };
+  }
 
-    // One summary email to the org, rather than one per line.
+  try {
     const org = await db.organization.findUnique({ where: { id: orgId }, select: { primaryEmail: true } });
     if (org?.primaryEmail) {
       await Mailer.send({
@@ -99,21 +108,21 @@ export async function action(args: ActionFunctionArgs) {
             url={CONFIG.baseUrl}
             accountName={`${summary.created}-line expense report`}
             amountInCents={summary.totalInCents}
-            requesterName={`${user.contact.firstName ?? ""} ${user.contact.lastName ?? ""}`.trim() || user.username}
+            requesterName={contactName(user.contact) || user.username}
           />,
         ),
+        context: { userId: user.id, orgId },
       });
     }
-
-    return Toasts.redirectWithSuccess(`/dashboards/${user.isMember ? "staff" : "admin"}`, {
-      message: `Expense report submitted`,
-      description: `${summary.created} line${summary.created === 1 ? "" : "s"} totaling ${formatCentsAsDollars(summary.totalInCents)} sent for review.`,
-    });
   } catch (error) {
-    logger.error("Error submitting expense report", { error });
-    Sentry.captureException(error);
-    return { error: error instanceof Error ? error.message : "An unknown error occurred." };
+    logger.error("Error sending expense report email", { error });
+    Sentry.captureException(error, { extra: { userId: user.id, orgId } });
   }
+
+  return Toasts.redirectWithSuccess(`/dashboards/${user.isMember ? "staff" : "admin"}`, {
+    message: `Expense report submitted`,
+    description: `${summary.created} line${summary.created === 1 ? "" : "s"} totaling ${formatCentsAsDollars(summary.totalInCents)} sent for review.`,
+  });
 }
 
 type LoaderData = Awaited<ReturnType<typeof loader>>;
@@ -185,10 +194,18 @@ export default function NewExpenseReportPage() {
             ))}
           </ol>
 
-          <Button type="button" variant="outline" onClick={() => setLines((prev) => [...prev, newLine()])}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={lines.length >= MAX_LINES}
+            onClick={() => setLines((prev) => [...prev, newLine()])}
+          >
             <IconPlus className="mr-2 size-4" aria-hidden="true" />
             Add expense
           </Button>
+          {lines.length >= MAX_LINES ? (
+            <p className="text-muted-foreground text-xs">A report can have up to {MAX_LINES} expenses.</p>
+          ) : null}
 
           <div className="rounded-lg border p-4">
             <div className="flex items-baseline justify-between">
@@ -245,7 +262,13 @@ function ExpenseLineCard({
   onRemove: () => void;
 }) {
   // Show validation only once a line has been touched, so a fresh line isn't red.
-  const touched = line.amountInCents > 0 || line.accountId !== "" || line.vendor !== "" || line.description !== "";
+  const touched =
+    line.amountInCents > 0 ||
+    line.accountId !== "" ||
+    line.methodId !== null ||
+    line.date !== getToday() ||
+    line.vendor !== "" ||
+    line.description !== "";
   const problems = touched ? lineProblems(line) : [];
 
   const [amountText, setAmountText] = useState(line.amountInCents > 0 ? (line.amountInCents / 100).toString() : "");
