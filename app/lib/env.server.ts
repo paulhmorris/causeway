@@ -22,10 +22,6 @@ const _serverEnv = z.object({
   R2_ACCESS_KEY_ID: z.string().min(1),
   R2_SECRET_ACCESS_KEY: z.string().min(1),
 
-  // AWS
-  AWS_SECRET_ACCESS_KEY: z.string().min(1),
-  AWS_ACCESS_KEY_ID: z.string().min(1),
-
   // Database
   DATABASE_URL: z.string().min(1),
 
