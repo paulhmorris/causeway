@@ -186,6 +186,9 @@ export interface FormSelectProps extends React.ButtonHTMLAttributes<HTMLButtonEl
   children?: React.ReactNode;
 }
 
+/** Radix Select forbids `""` as an item value; this stands in for "no selection" and maps back to `""`. */
+const EMPTY_SELECT_VALUE = "__empty__";
+
 export function FormSelect(props: FormSelectProps) {
   const { scope, label, placeholder, options, hideLabel, divProps, ...rest } = props;
   const field = useField(scope);
@@ -207,18 +210,7 @@ export function FormSelect(props: FormSelectProps) {
         <LabelOptionalIndicator required={props.required} error={error} />
       </div>
       <input type="hidden" name={name} value={input.value?.toString()} />
-      <Select
-        {...input}
-        value={String(input.value)}
-        onValueChange={(v) => {
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-          if (v === undefined || v === "undefined") {
-            onChange("");
-          } else {
-            onChange(v);
-          }
-        }}
-      >
+      <Select {...input} value={String(input.value)} onValueChange={(v) => onChange(v === EMPTY_SELECT_VALUE ? "" : v)}>
         <SelectTrigger
           id={selectId}
           {...rest}
@@ -233,16 +225,14 @@ export function FormSelect(props: FormSelectProps) {
         </SelectTrigger>
         <SelectContent>
           {options && options.length === 0 ? (
-            // @ts-expect-error see https://github.com/radix-ui/primitives/issues/1569#issuecomment-1567414323
-            <SelectItem key={`${selectId}-no-options`} value={undefined} disabled>
+            <SelectItem key={`${selectId}-no-options`} value={EMPTY_SELECT_VALUE} disabled>
               No options
             </SelectItem>
           ) : (
             !props.required && (
               <SelectItem
                 key={`${selectId}-undefined-option`}
-                // @ts-expect-error see https://github.com/radix-ui/primitives/issues/1569#issuecomment-1567414323
-                value={undefined}
+                value={EMPTY_SELECT_VALUE}
                 className="text-muted-foreground/60 focus:text-muted-foreground/60"
               >
                 {placeholder}
