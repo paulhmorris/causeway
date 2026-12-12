@@ -24,6 +24,7 @@ import { Sentry } from "~/integrations/sentry";
 import { ContactType } from "~/lib/constants";
 import { handleLoaderError, Responses } from "~/lib/responses.server";
 import { Toasts } from "~/lib/toast.server";
+import { contactName } from "~/lib/utils";
 import { UpdateContactSchema } from "~/schemas";
 import { ContactService } from "~/services.server/contact";
 import { SessionService } from "~/services.server/session";
@@ -32,10 +33,10 @@ const logger = createLogger("Routes.ContactEdit");
 
 export const loader = async (args: LoaderFunctionArgs) => {
   const { params } = args;
-  try {
-    const user = await SessionService.requireUser(args);
-    const orgId = await SessionService.requireOrgId(args);
+  const user = await SessionService.requireUser(args);
+  const orgId = await SessionService.requireOrgId(args);
 
+  try {
     invariant(params.contactId, "contactId not found");
 
     // Users can only edit their assigned contacts
@@ -98,7 +99,7 @@ export const loader = async (args: LoaderFunctionArgs) => {
       usersWhoCanBeAssigned,
     };
   } catch (e) {
-    handleLoaderError(e);
+    handleLoaderError(e, { userId: user.id, orgId });
   }
 };
 
@@ -162,7 +163,7 @@ export const action = async (args: ActionFunctionArgs) => {
       if (existingContact && existingContact.id !== formData.id) {
         return validationError({
           fieldErrors: {
-            email: `A contact with this email already exists - ${existingContact.firstName} ${existingContact.lastName}`,
+            email: `A contact with this email already exists - ${contactName(existingContact)}`,
           },
         });
       }
@@ -193,11 +194,11 @@ export const action = async (args: ActionFunctionArgs) => {
 
     return Toasts.redirectWithSuccess(`/contacts/${contact.id}`, {
       message: "Contact updated",
-      description: `${contact.firstName} ${contact.lastName} was updated successfully.`,
+      description: `${contactName(contact)} was updated successfully.`,
     });
   } catch (error) {
-    logger.error("Error updating contact", { error });
-    Sentry.captureException(error);
+    logger.error("Error updating contact");
+    Sentry.captureException(error, { extra: { userId: user.id, orgId } });
     return Toasts.dataWithError(null, {
       message: "Unknown error",
       description: "An error occurred while updating the contact. Please try again.",
@@ -225,7 +226,7 @@ export default function EditContactPage() {
       alternatePhone: contact.alternatePhone ?? "",
       organizationName: contact.organizationName ?? "",
       assignedUserIds: contact.assignedUsers.map((a) => a.userId),
-      typeId: "",
+      typeId: contact.typeId ?? "",
       address: contact.address
         ? {
             street: contact.address.street,
@@ -243,9 +244,7 @@ export default function EditContactPage() {
 
   return (
     <>
-      <title>
-        Edit {contact.firstName}${contact.lastName ? " " + contact.lastName : ""}
-      </title>
+      <title>Edit {contactName(contact)}</title>
       <PageHeader title="Edit Contact" />
       <div className="mt-1">
         {user.contact.id === contact.id ? (

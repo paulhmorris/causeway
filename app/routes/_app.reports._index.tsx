@@ -39,7 +39,10 @@ export default function AdminReports() {
             Income and expenses totaled by fund and category over any date range, with a CSV export for 990 prep.
           </p>
           <Button variant="outline" asChild className="mt-3">
-            <Link to="/reports/financial" prefetch="intent">
+            <Link
+              to={`/reports/financial?start=${dayjs().startOf("year").format("YYYY-MM-DD")}&end=${dayjs().format("YYYY-MM-DD")}`}
+              prefetch="intent"
+            >
               Open financial summary
             </Link>
           </Button>

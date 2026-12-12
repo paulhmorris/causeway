@@ -1,7 +1,8 @@
 import { IconCloudDownload } from "@tabler/icons-react";
 import dayjs from "dayjs";
+import customParseFormat from "dayjs/plugin/customParseFormat";
 import utc from "dayjs/plugin/utc";
-import { Form, Link, useLoaderData, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { Form, Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
 
 import { PageHeader } from "~/components/common/page-header";
 import { ErrorComponent } from "~/components/error-component";
@@ -12,30 +13,34 @@ import { Label } from "~/components/ui/label";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "~/components/ui/table";
 import { db } from "~/integrations/prisma.server";
 import { summarizeFinancials, summaryToCsv, type FinancialSummary } from "~/lib/financial-summary";
-import { handleLoaderError } from "~/lib/responses.server";
+import { handleLoaderError, Responses } from "~/lib/responses.server";
 import { cn, formatCentsAsDollars } from "~/lib/utils";
 import { SessionService } from "~/services.server/session";
 
+dayjs.extend(customParseFormat);
 dayjs.extend(utc);
 
+const DATE_FORMAT = "YYYY-MM-DD";
+
+/** Year to date, in the server's clock. Links into this page pass the user's local range instead. */
 function defaultRange() {
-  // Year to date suits 990 prep; the user can widen or narrow it.
-  return { start: dayjs().startOf("year").format("YYYY-MM-DD"), end: dayjs().format("YYYY-MM-DD") };
+  return { start: dayjs().startOf("year").format(DATE_FORMAT), end: dayjs().format(DATE_FORMAT) };
 }
 
 export async function loader(args: LoaderFunctionArgs) {
-  await SessionService.requireAdmin(args);
+  const admin = await SessionService.requireAdmin(args);
   const orgId = await SessionService.requireOrgId(args);
 
   const url = new URL(args.request.url);
   const fallback = defaultRange();
-  // Treat a blank param as absent so it falls back to the default range.
-  const param = (name: string) => {
-    const value = url.searchParams.get(name);
-    return value && value.trim() !== "" ? value : null;
-  };
+  const param = (name: string) => url.searchParams.get(name)?.trim() || null;
   const start = param("start") ?? fallback.start;
   const end = param("end") ?? fallback.end;
+
+  const isDate = (value: string) => dayjs.utc(value, DATE_FORMAT, true).isValid();
+  if (!isDate(start) || !isDate(end) || start > end) {
+    throw Responses.badRequest({ message: "Invalid date range" });
+  }
 
   try {
     // UTC bounds, matching how transaction dates are stored.
@@ -77,14 +82,12 @@ export async function loader(args: LoaderFunctionArgs) {
 
     return { summary, start, end, transactionCount: transactions.length };
   } catch (e) {
-    handleLoaderError(e);
+    handleLoaderError(e, { request: args.request, userId: admin.id, orgId });
   }
 }
 
 export default function FinancialReportPage() {
   const { summary, start, end, transactionCount } = useLoaderData<typeof loader>();
-  const [searchParams] = useSearchParams();
-
   const csvHref = `/reports/financial?${new URLSearchParams({ start, end, format: "csv" }).toString()}`;
 
   return (
@@ -95,11 +98,11 @@ export default function FinancialReportPage() {
         <Form method="get" className="mb-6 flex flex-wrap items-end gap-3">
           <div className="space-y-1">
             <Label htmlFor="start">Start date</Label>
-            <Input id="start" name="start" type="date" defaultValue={searchParams.get("start") ?? start} />
+            <Input id="start" name="start" type="date" key={start} defaultValue={start} />
           </div>
           <div className="space-y-1">
             <Label htmlFor="end">End date</Label>
-            <Input id="end" name="end" type="date" defaultValue={searchParams.get("end") ?? end} />
+            <Input id="end" name="end" type="date" key={end} defaultValue={end} />
           </div>
           <Button type="submit" variant="outline">
             Update

@@ -1,3 +1,5 @@
+import { TransactionCategory } from "~/lib/constants";
+
 /**
  * One transaction reduced to what a financial summary needs. Amounts follow the
  * app-wide convention: positive is money in, negative is money out.
@@ -24,6 +26,12 @@ export type FinancialSummary = {
 
 const UNCATEGORIZED = "Uncategorized";
 
+/** Each transfer is a paired loss and gain that nets to zero; counting them would inflate income and expense. */
+const TRANSFER_CATEGORY_IDS = new Set<number | null>([
+  TransactionCategory.Internal_Transfer_Gain,
+  TransactionCategory.Internal_Transfer_Loss,
+]);
+
 /** Split one signed amount into its income and expense magnitudes. */
 function apply(totals: Totals, amountInCents: number): void {
   if (amountInCents >= 0) {
@@ -38,32 +46,23 @@ function emptyTotals(): Totals {
   return { incomeInCents: 0, expenseInCents: 0, netInCents: 0 };
 }
 
-/**
- * Income/expense/net for a bare list of signed amounts. The same split the full
- * summary uses, for callers (like the dashboard) that only need the headline
- * numbers and don't want to load account and category detail.
- */
-export function sumTotals(amountsInCents: Array<number>): Totals {
+/** Income/expense/net for bare signed amounts, excluding internal transfers; for callers that skip fund and category detail. */
+export function sumTotals(transactions: Array<Pick<SummarizableTransaction, "amountInCents" | "categoryId">>): Totals {
   const totals = emptyTotals();
-  for (const amount of amountsInCents) apply(totals, amount);
+  for (const t of transactions) {
+    if (!TRANSFER_CATEGORY_IDS.has(t.categoryId)) apply(totals, t.amountInCents);
+  }
   return totals;
 }
 
-/**
- * Summarize transactions into income/expense/net totals overall, by fund, and
- * by category. Income is the sum of money in, expense the sum of money out (as a
- * positive figure), and net their difference — the shape a statement of
- * activities and a 990 both want.
- *
- * Funds are ordered by account code; categories by net, largest inflow first,
- * so the biggest revenue lines sit at the top and expenses fall to the bottom.
- */
+/** Income/expense/net overall, by fund (ordered by code), and by category (largest net first), excluding internal transfers. */
 export function summarizeFinancials(transactions: Array<SummarizableTransaction>): FinancialSummary {
   const totals = emptyTotals();
   const funds = new Map<string, FundRow>();
   const categories = new Map<string, CategoryRow>();
 
   for (const t of transactions) {
+    if (TRANSFER_CATEGORY_IDS.has(t.categoryId)) continue;
     apply(totals, t.amountInCents);
 
     let fund = funds.get(t.accountId);
@@ -89,10 +88,12 @@ export function summarizeFinancials(transactions: Array<SummarizableTransaction>
   };
 }
 
-/** A cell value quoted for CSV only when it contains a comma, quote, or newline. */
+/** Non-numeric cells starting with a formula trigger get a leading `'` so spreadsheets don't evaluate them. */
 function csvCell(value: string | number): string {
   const s = String(value);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  const isFormula = /^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s);
+  if (isFormula) return csvCell(`'${s}`);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 function dollars(cents: number): string {

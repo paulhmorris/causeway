@@ -38,6 +38,14 @@ describe("extractAmountInCents", () => {
     expect(extractAmountInCents("no prices here")).toBeNull();
   });
 
+  it("ignores tendered, cash, and savings totals", () => {
+    expect(extractAmountInCents("TOTAL $23.22\nTOTAL TENDERED $40.00\nTOTAL SAVINGS 5.00\nCHANGE 16.78")).toBe(2322);
+  });
+
+  it("does not read a dotted date as money", () => {
+    expect(extractAmountInCents("12.31.2026\nItem 4.50\nItem 3.25")).toBe(450);
+  });
+
   it("does not treat a subtotal as the total when total is absent", () => {
     // No grand total line, so it falls back to the max amount — which is the subtotal.
     expect(extractAmountInCents("SUBTOTAL 40.00\nTAX 3.30")).toBe(4000);
@@ -55,6 +63,18 @@ describe("extractDate", () => {
 
   it("reads a written month", () => {
     expect(extractDate("Purchased on March 4, 2026")).toBe("2026-03-04");
+  });
+
+  it("keeps looking past an unparseable date-shaped number", () => {
+    expect(extractDate("Store 12-34-5678\n07/15/2026")).toBe("2026-07-15");
+  });
+
+  it("reads an uppercase abbreviated month", () => {
+    expect(extractDate("MAR. 4, 2026")).toBe("2026-03-04");
+  });
+
+  it("ignores words that aren't months", () => {
+    expect(extractDate("Register 4 2031")).toBeNull();
   });
 
   it("returns null with no date", () => {

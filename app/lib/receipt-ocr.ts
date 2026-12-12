@@ -1,4 +1,7 @@
-import { parseImportDate } from "~/lib/tithely-import";
+import dayjs from "dayjs";
+import customParseFormat from "dayjs/plugin/customParseFormat";
+
+dayjs.extend(customParseFormat);
 
 /**
  * Best-effort fields pulled from a receipt's OCR text. Every field is nullable
@@ -15,11 +18,12 @@ export type ParsedReceipt = {
 
 /** Money on a receipt is written with exactly two decimals; that's what
  * separates a price from a phone number, quantity, or card fragment. */
-const MONEY = /\$?\s?(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})(?!\d)/g;
+const MONEY = /(?<![\d.])\$?\s?(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})(?!\.?\d)/g;
 
-/** Lines that name the grand total. "subtotal" is deliberately excluded. */
+/** Lines that name the grand total. */
 const TOTAL_LABEL = /\b(grand\s*total|total\s*due|amount\s*due|balance\s*due|total)\b/i;
-const SUBTOTAL_LABEL = /\bsub[\s-]*total\b/i;
+/** Lines that mention "total" but aren't the amount owed. */
+const NOT_TOTAL_LABEL = /\b(sub[\s-]*total|tender(ed)?|cash|change|savings?|saved|discounts?)\b/i;
 
 function toCents(whole: string, cents: string): number {
   return Number(whole.replace(/,/g, "")) * 100 + Number(cents);
@@ -49,7 +53,7 @@ export function extractAmountInCents(text: string): number | null {
     const amounts = moneyOnLine(line);
     if (amounts.length === 0) continue;
     allAmounts.push(...amounts);
-    if (TOTAL_LABEL.test(line) && !SUBTOTAL_LABEL.test(line)) {
+    if (TOTAL_LABEL.test(line) && !NOT_TOTAL_LABEL.test(line)) {
       totalLineAmounts.push(...amounts);
     }
   }
@@ -59,18 +63,37 @@ export function extractAmountInCents(text: string): number | null {
   return Math.max(...pool);
 }
 
+const MONTH =
+  "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+
 const DATE_PATTERNS = [
-  /\b\d{4}-\d{2}-\d{2}\b/,
-  /\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/,
-  /\b[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}\b/,
+  /\b\d{4}-\d{2}-\d{2}\b/g,
+  /\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/g,
+  new RegExp(`\\b(?:${MONTH})\\.?\\s+\\d{1,2},?\\s+\\d{4}\\b`, "gi"),
 ];
+
+/** Strict dayjs parsing re-formats and compares, so zero-padded and unpadded forms are listed separately. */
+const DATE_FORMATS = [
+  "YYYY-MM-DD",
+  ...["M/D/YYYY", "MM/DD/YYYY", "M/D/YY", "MM/DD/YY"].flatMap((f) => [f, f.replaceAll("/", "-")]),
+  ...["MMM", "MMMM"].flatMap((m) => [`${m} D YYYY`, `${m} DD YYYY`]),
+];
+
+/** Strict parse of a date-shaped match; never falls back to the lenient Date parser. */
+function parseReceiptDate(raw: string): string | null {
+  const value = raw.replace(/[.,]/g, "").replace(/^[a-z]+/i, (m) => m[0].toUpperCase() + m.slice(1).toLowerCase());
+  for (const format of DATE_FORMATS) {
+    const parsed = dayjs(value, format, true);
+    if (parsed.isValid()) return parsed.format("YYYY-MM-DD");
+  }
+  return null;
+}
 
 /** First parseable date in the text, as ISO yyyy-mm-dd. */
 export function extractDate(text: string): string | null {
   for (const pattern of DATE_PATTERNS) {
-    const match = text.match(pattern);
-    if (match) {
-      const iso = parseImportDate(match[0]);
+    for (const match of text.matchAll(pattern)) {
+      const iso = parseReceiptDate(match[0]);
       if (iso) return iso;
     }
   }
@@ -88,13 +111,9 @@ export function extractVendor(text: string): string | null {
 
   for (const line of lines.slice(0, 6)) {
     if (line.length < 2 || line.length > 60) continue;
-    if (MONEY.test(line)) {
-      MONEY.lastIndex = 0; // matchAll/test on a /g regex is stateful — reset it.
-      continue;
-    }
-    if (DATE_PATTERNS.some((p) => p.test(line))) continue;
+    if (line.match(MONEY)) continue;
+    if (DATE_PATTERNS.some((p) => line.match(p))) continue;
     if (MERCHANT_STOPWORDS.test(line)) continue;
-    // Skip lines that are mostly digits (addresses, phone numbers, totals).
     const letters = line.replace(/[^A-Za-z]/g, "").length;
     if (letters < line.length / 2) continue;
     return line;
@@ -109,4 +128,9 @@ export function parseReceiptText(text: string): ParsedReceipt {
     date: extractDate(text),
     vendor: extractVendor(text),
   };
+}
+
+/** True when OCR found nothing usable. */
+export function isEmptyReceipt(parsed: ParsedReceipt): boolean {
+  return parsed.amountInCents === null && parsed.date === null && parsed.vendor === null;
 }

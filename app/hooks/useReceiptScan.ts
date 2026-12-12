@@ -14,16 +14,7 @@ export type ScanState = {
 
 const INITIAL: ScanState = { status: "idle", progress: 0, result: null, error: null };
 
-/**
- * Run OCR on a receipt image entirely in the browser via Tesseract.js, then
- * parse the recognized text into expense-line fields.
- *
- * Tesseract.js is imported lazily inside `scan` so it never loads during SSR
- * and doesn't weigh down the initial bundle — the ~2MB worker, WASM core, and
- * English model are fetched (and cached by the browser) only when someone
- * actually scans a receipt. All compute happens on the user's device, so there
- * is no server cost and no external OCR API.
- */
+/** OCR a receipt in the browser with Tesseract.js, loaded lazily so it stays out of SSR and the main bundle. */
 export function useReceiptScan() {
   const [state, setState] = useState<ScanState>(INITIAL);
   // Guards against overlapping scans if the button is double-triggered.

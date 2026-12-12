@@ -245,6 +245,8 @@ model Transaction {
   reimbursement         ReimbursementRequest? @relation(fields: [reimbursementId], references: [id])
   reimbursementId       String?               @unique
   voidedAt              DateTime?
+  /// Donor is hidden from non-admins, who see "Anonymous" instead.
+  isAnonymous           Boolean               @default(false)
   reconciliationLine    ReconciliationLine?
 
   createdAt DateTime @default(now())
@@ -354,6 +356,9 @@ model Receipt {
 
   org   Organization @relation(fields: [orgId], references: [id], onDelete: Cascade, onUpdate: Cascade)
   orgId String
+
+  // Serves the attachment gallery, which reads a recent window of receipts per org.
+  @@index([orgId, createdAt])
 }
 
 enum ReimbursementRequestStatus {
