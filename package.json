@@ -149,7 +149,7 @@
     "esbuild@0.25.4": true,
     "esbuild@0.28.1": true,
     "prisma@6.12.0": true,
-    "tesseract.js@5.1.1": true,
+    "tesseract.js@5.1.1": false,
     "@tailwindcss/oxide@4.1.11": true,
     "@sentry/cli@2.50.0": true
   },

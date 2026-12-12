@@ -24,13 +24,14 @@ import { db } from "~/integrations/prisma.server";
 import { Sentry } from "~/integrations/sentry";
 import { CONFIG } from "~/lib/env.server";
 import {
+  isBlankLine,
   isSubmittable,
   lineProblems,
   reportTotalInCents,
   subtotalsByAccount,
   type ExpenseLine,
 } from "~/lib/expense-report";
-import type { ParsedReceipt } from "~/lib/receipt-ocr";
+import { isEmptyReceipt, type ParsedReceipt } from "~/lib/receipt-ocr";
 import { Toasts } from "~/lib/toast.server";
 import { contactName, formatCentsAsDollars, getToday } from "~/lib/utils";
 import { ExpenseReportError, ExpenseReportService, type ExpenseReportSummary } from "~/services.server/expense-report";
@@ -161,28 +162,50 @@ export default function NewExpenseReportPage() {
   const [lines, setLines] = useState<Array<ExpenseLine>>([newLine()]);
   const scan = useReceiptScan();
   const scanInputRef = useRef<HTMLInputElement>(null);
+  const [scannedKey, setScannedKey] = useState<string | null>(null);
   const atMaxLines = lines.length >= MAX_LINES;
 
   function updateLine(key: string, patch: Partial<ExpenseLine>) {
     setLines((prev) => prev.map((line) => (line.key === key ? { ...line, ...patch } : line)));
   }
+  function addLine() {
+    scan.reset();
+    setLines((prev) => [...prev, newLine()]);
+  }
   function removeLine(key: string) {
+    scan.reset();
     setLines((prev) => prev.filter((line) => line.key !== key));
   }
 
   async function handleScanFile(file: File | undefined) {
     if (!file) return;
     const parsed = await scan.scan(file);
-    if (parsed) {
-      // Replace a single untouched starter line; otherwise append.
-      setLines((prev) => {
-        const line = lineFromReceipt(parsed);
-        const onlyBlankStarter = prev.length === 1 && prev[0].amountInCents === 0 && prev[0].accountId === "";
-        return onlyBlankStarter ? [line] : [...prev, line];
-      });
-    }
     if (scanInputRef.current) scanInputRef.current.value = "";
+    if (!parsed || isEmptyReceipt(parsed)) return;
+
+    const line = lineFromReceipt(parsed);
+    setScannedKey(line.key);
+    setLines((prev) => {
+      if (prev.length === 1 && isBlankLine(prev[0])) return [line];
+      return prev.length < MAX_LINES ? [...prev, line] : prev;
+    });
   }
+
+  function scanMessage(): { text: string; isError: boolean } | null {
+    if (scan.status === "error" && scan.error) return { text: scan.error, isError: true };
+    if (scan.status !== "done" || !scan.result) return null;
+    if (isEmptyReceipt(scan.result)) {
+      return {
+        text: "Couldn't find a total, date, or vendor on that receipt. Enter the details by hand.",
+        isError: true,
+      };
+    }
+    if (!lines.some((l) => l.key === scannedKey)) {
+      return { text: `The report already has ${MAX_LINES} expenses, so the receipt wasn't added.`, isError: true };
+    }
+    return { text: "Added a line from your receipt — check the amount and pick an account.", isError: false };
+  }
+  const scanNote = scanMessage();
 
   const total = reportTotalInCents(lines);
   const subtotals = subtotalsByAccount(lines);
@@ -225,12 +248,7 @@ export default function NewExpenseReportPage() {
           </ol>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={atMaxLines}
-              onClick={() => setLines((prev) => [...prev, newLine()])}
-            >
+            <Button type="button" variant="outline" disabled={atMaxLines} onClick={addLine}>
               <IconPlus className="mr-2 size-4" aria-hidden="true" />
               Add expense
             </Button>
@@ -250,11 +268,9 @@ export default function NewExpenseReportPage() {
               className="sr-only"
               onChange={(e) => void handleScanFile(e.target.files?.[0])}
             />
-            {scan.status === "error" && scan.error ? (
-              <span className="text-destructive text-xs">{scan.error}</span>
-            ) : scan.status === "done" ? (
-              <span className="text-muted-foreground text-xs">
-                Added a line from your receipt — check the amount and pick an account.
+            {scanNote ? (
+              <span className={scanNote.isError ? "text-destructive text-xs" : "text-muted-foreground text-xs"}>
+                {scanNote.text}
               </span>
             ) : null}
           </div>
@@ -316,15 +332,7 @@ function ExpenseLineCard({
   onChange: (patch: Partial<ExpenseLine>) => void;
   onRemove: () => void;
 }) {
-  // Show validation only once a line has been touched, so a fresh line isn't red.
-  const touched =
-    line.amountInCents > 0 ||
-    line.accountId !== "" ||
-    line.methodId !== null ||
-    line.date !== getToday() ||
-    line.vendor !== "" ||
-    line.description !== "";
-  const problems = touched ? lineProblems(line) : [];
+  const problems = !isBlankLine(line) ? lineProblems(line) : [];
 
   const [amountText, setAmountText] = useState(line.amountInCents > 0 ? (line.amountInCents / 100).toString() : "");
 

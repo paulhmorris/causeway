@@ -1,3 +1,5 @@
+import { getToday } from "~/lib/utils";
+
 /**
  * A single line in an expense report. Mirrors the fields of a reimbursement
  * request, since submitting a report creates one request per line — category is
@@ -18,6 +20,19 @@ export type ExpenseLine = {
 export type LineProblem = { key: string; message: string };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A line the user hasn't filled in at all, so it can be replaced or left unvalidated. */
+export function isBlankLine(line: ExpenseLine): boolean {
+  return (
+    line.amountInCents === 0 &&
+    line.accountId === "" &&
+    line.methodId === null &&
+    line.date === getToday() &&
+    line.vendor === "" &&
+    line.description === "" &&
+    line.receiptIds.length === 0
+  );
+}
 
 /** Grand total of every line, in cents. */
 export function reportTotalInCents(lines: Array<ExpenseLine>): number {
