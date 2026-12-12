@@ -54,6 +54,18 @@ describe("summarizeFinancials", () => {
     expect(totals).toEqual({ incomeInCents: 0, expenseInCents: 0, netInCents: 0 });
   });
 
+  it("leaves internal transfers out of every total", () => {
+    const summary = summarizeFinancials([
+      tx({ accountId: "a", categoryId: 28, categoryName: "Internal: Transfer Loss", amountInCents: -10000 }),
+      tx({ accountId: "b", categoryId: 27, categoryName: "Internal: Transfer Gain", amountInCents: 10000 }),
+      tx({ amountInCents: 5000 }),
+    ]);
+
+    expect(summary.totals).toEqual({ incomeInCents: 5000, expenseInCents: 0, netInCents: 5000 });
+    expect(summary.byCategory.map((c) => c.categoryId)).toEqual([1]);
+    expect(summary.byFund.map((f) => f.accountId)).toEqual(["acct-1"]);
+  });
+
   it("returns empty structures for no transactions", () => {
     expect(summarizeFinancials([])).toEqual({
       byFund: [],
@@ -81,5 +93,17 @@ describe("summaryToCsv", () => {
     const summary = summarizeFinancials([tx({ accountDescription: "General, Unrestricted", amountInCents: 1000 })]);
     const csv = summaryToCsv(summary, { start: "2026-01-01", end: "2026-12-31" });
     expect(csv).toContain('"General, Unrestricted"');
+  });
+
+  it("neutralizes formula-leading text but not negative amounts", () => {
+    const summary = summarizeFinancials([tx({ accountDescription: "=1+1", amountInCents: -2500 })]);
+    const csv = summaryToCsv(summary, { start: "2026-01-01", end: "2026-12-31" });
+    expect(csv).toContain("1001,'=1+1,0.00,25.00,-25.00");
+  });
+
+  it("quotes cells that contain a carriage return", () => {
+    const summary = summarizeFinancials([tx({ accountDescription: "a\rb", amountInCents: 1000 })]);
+    const csv = summaryToCsv(summary, { start: "2026-01-01", end: "2026-12-31" });
+    expect(csv).toContain('"a\rb"');
   });
 });
