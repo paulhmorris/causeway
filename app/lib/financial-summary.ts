@@ -27,10 +27,11 @@ export type FinancialSummary = {
 const UNCATEGORIZED = "Uncategorized";
 
 /** Each transfer is a paired loss and gain that nets to zero; counting them would inflate income and expense. */
-const TRANSFER_CATEGORY_IDS = new Set<number | null>([
+export const TRANSFER_CATEGORY_ID_LIST = [
   TransactionCategory.Internal_Transfer_Gain,
   TransactionCategory.Internal_Transfer_Loss,
-]);
+];
+const TRANSFER_CATEGORY_IDS = new Set<number | null>(TRANSFER_CATEGORY_ID_LIST);
 
 /** Split one signed amount into its income and expense magnitudes. */
 function apply(totals: Totals, amountInCents: number): void {

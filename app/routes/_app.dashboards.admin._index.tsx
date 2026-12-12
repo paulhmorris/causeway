@@ -1,4 +1,4 @@
-import { ReimbursementRequestStatus } from "@prisma/client";
+import { Prisma, ReimbursementRequestStatus } from "@prisma/client";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import { Link, redirect, useLoaderData, type LoaderFunctionArgs } from "react-router";
@@ -17,7 +17,9 @@ import { AccountBalanceCard } from "~/components/users/balance-card";
 import { db } from "~/integrations/prisma.server";
 import { AccountType } from "~/lib/constants";
 import { missingRequiredEmailWhere } from "~/lib/contact-health";
+import { TRANSFER_CATEGORY_ID_LIST } from "~/lib/financial-summary";
 import { handleLoaderError } from "~/lib/responses.server";
+import { cn, formatCentsAsDollars } from "~/lib/utils";
 import { SessionService } from "~/services.server/session";
 
 export async function loader(args: LoaderFunctionArgs) {
@@ -29,68 +31,93 @@ export async function loader(args: LoaderFunctionArgs) {
       return redirect("/dashboards/staff");
     }
 
-    const [accounts, reimbursementRequests, announcement, missingEmailCount] = await db.$transaction([
-      db.account.findMany({
-        select: {
-          id: true,
-          code: true,
-          description: true,
-          transactions: {
-            where: { voidedAt: null },
-            select: { amountInCents: true },
-          },
-        },
-        where: {
-          orgId,
-          typeId: AccountType.Operating,
-          isHidden: false,
-        },
-        orderBy: { code: "asc" },
-      }),
-
-      db.reimbursementRequest.findMany({
-        where: { orgId, status: ReimbursementRequestStatus.PENDING },
-        select: {
-          id: true,
-          amountInCents: true,
-          createdAt: true,
-          account: {
-            select: {
-              id: true,
-              code: true,
-              description: true,
+    const now = dayjs().utc();
+    const yearStart = now.startOf("year");
+    const ytdWhere: Prisma.TransactionWhereInput = {
+      orgId,
+      voidedAt: null,
+      date: { gte: yearStart.toDate(), lte: now.endOf("day").toDate() },
+      OR: [{ categoryId: null }, { categoryId: { notIn: TRANSFER_CATEGORY_ID_LIST } }],
+    };
+    const [accounts, reimbursementRequests, announcement, missingEmailCount, ytdIncome, ytdExpense] =
+      await db.$transaction([
+        db.account.findMany({
+          select: {
+            id: true,
+            code: true,
+            description: true,
+            transactions: {
+              where: { voidedAt: null },
+              select: { amountInCents: true },
             },
           },
-          user: {
-            include: { contact: true },
+          where: {
+            orgId,
+            typeId: AccountType.Operating,
+            isHidden: false,
           },
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-      db.announcement.findFirst({
-        select: {
-          id: true,
-          title: true,
-          content: true,
-          createdAt: true,
-          updatedAt: true,
-          expiresAt: true,
-        },
-        where: {
-          orgId,
-          OR: [
-            {
-              expiresAt: { gt: dayjs().utc().toDate() },
-            },
-            { expiresAt: null },
-          ],
-        },
-        orderBy: { id: "desc" },
-      }),
-      db.contact.count({ where: { orgId, ...missingRequiredEmailWhere } }),
-    ]);
+          orderBy: { code: "asc" },
+        }),
 
-    return { accounts, reimbursementRequests, announcement, missingEmailCount };
+        db.reimbursementRequest.findMany({
+          where: { orgId, status: ReimbursementRequestStatus.PENDING },
+          select: {
+            id: true,
+            amountInCents: true,
+            createdAt: true,
+            account: {
+              select: {
+                id: true,
+                code: true,
+                description: true,
+              },
+            },
+            user: {
+              include: { contact: true },
+            },
+          },
+          orderBy: { createdAt: "desc" },
+        }),
+        db.announcement.findFirst({
+          select: {
+            id: true,
+            title: true,
+            content: true,
+            createdAt: true,
+            updatedAt: true,
+            expiresAt: true,
+          },
+          where: {
+            orgId,
+            OR: [
+              {
+                expiresAt: { gt: dayjs().utc().toDate() },
+              },
+              { expiresAt: null },
+            ],
+          },
+          orderBy: { id: "desc" },
+        }),
+        db.contact.count({ where: { orgId, ...missingRequiredEmailWhere } }),
+        db.transaction.aggregate({ where: { ...ytdWhere, amountInCents: { gt: 0 } }, _sum: { amountInCents: true } }),
+        db.transaction.aggregate({ where: { ...ytdWhere, amountInCents: { lt: 0 } }, _sum: { amountInCents: true } }),
+      ]);
+
+    const incomeInCents = ytdIncome._sum.amountInCents ?? 0;
+    const expenseInCents = -(ytdExpense._sum.amountInCents ?? 0);
+    const ytd = { incomeInCents, expenseInCents, netInCents: incomeInCents - expenseInCents };
+    const pendingTotalInCents = reimbursementRequests.reduce((sum, r) => sum + r.amountInCents, 0);
+
+    return {
+      accounts,
+      reimbursementRequests,
+      announcement,
+      missingEmailCount,
+      ytd,
+      ytdYear: yearStart.year(),
+      ytdRange: { start: yearStart.format("YYYY-MM-DD"), end: now.format("YYYY-MM-DD") },
+      pendingTotalInCents,
+    };
   } catch (e) {
     handleLoaderError(e, { userId: user.id, orgId });
   }
@@ -100,7 +127,16 @@ export async function loader(args: LoaderFunctionArgs) {
 const DISMISSED_STORAGE_KEY = "dashboard-missing-email-dismissed-count";
 
 export default function Index() {
-  const { accounts, reimbursementRequests, announcement, missingEmailCount } = useLoaderData<typeof loader>();
+  const {
+    accounts,
+    reimbursementRequests,
+    announcement,
+    missingEmailCount,
+    ytd,
+    ytdYear,
+    ytdRange,
+    pendingTotalInCents,
+  } = useLoaderData<typeof loader>();
   const [dismissedAtCount, setDismissedAtCount] = useLocalStorage(DISMISSED_STORAGE_KEY, 0);
 
   return (
@@ -130,6 +166,41 @@ export default function Index() {
         <div className="mb-4">
           {announcement ? <AnnouncementCard announcement={announcement} /> : <AnnouncementModal intent="create" />}
         </div>
+
+        <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <Stat label={`Income (${ytdYear})`} value={formatCentsAsDollars(ytd.incomeInCents)} tone="good" />
+          <Stat label={`Expenses (${ytdYear})`} value={formatCentsAsDollars(ytd.expenseInCents)} />
+          <Stat
+            label={`Net (${ytdYear})`}
+            value={formatCentsAsDollars(ytd.netInCents)}
+            tone={ytd.netInCents >= 0 ? "good" : "warning"}
+          />
+          <Stat
+            label="Pending reimbursements"
+            value={formatCentsAsDollars(pendingTotalInCents)}
+            sublabel={`${reimbursementRequests.length} request${reimbursementRequests.length === 1 ? "" : "s"}`}
+            tone={reimbursementRequests.length > 0 ? "warning" : undefined}
+          />
+        </div>
+
+        <div className="mb-6 flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" asChild>
+            <Link to={`/reports/financial?start=${ytdRange.start}&end=${ytdRange.end}`} prefetch="intent">
+              Financial summary
+            </Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/reconciliations" prefetch="intent">
+              Reconcile
+            </Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/transactions/import" prefetch="intent">
+              Import donations
+            </Link>
+          </Button>
+        </div>
+
         <div className="space-y-4">
           <div className="grid auto-rows-fr grid-cols-1 gap-4 lg:grid-cols-2">
             {accounts.map((a) => {
@@ -145,6 +216,34 @@ export default function Index() {
         </div>
       </PageContainer>
     </>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  sublabel,
+  tone,
+}: {
+  label: string;
+  value: string;
+  sublabel?: string;
+  tone?: "good" | "warning";
+}) {
+  return (
+    <div className="rounded-lg border p-3">
+      <p className="text-muted-foreground text-xs">{label}</p>
+      <p
+        className={cn(
+          "text-lg font-semibold tabular-nums",
+          tone === "good" && "text-green-700 dark:text-green-400",
+          tone === "warning" && "text-amber-700 dark:text-amber-400",
+        )}
+      >
+        {value}
+      </p>
+      {sublabel ? <p className="text-muted-foreground text-xs">{sublabel}</p> : null}
+    </div>
   );
 }
 

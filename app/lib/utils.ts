@@ -74,6 +74,13 @@ export function formatCurrency(value: number, decimals?: 0 | 2) {
   return formattedValue;
 }
 
+/** Parse a typed dollar amount ("$1,234.5", "-40") to unsigned cents; null if it isn't an amount. */
+export function parseDollarsToCents(value: string | null | undefined): number | null {
+  const cleaned = value?.replace(/[$,\s]/g, "") ?? "";
+  if (!/^-?(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(cleaned)) return null;
+  return Math.round(Math.abs(Number(cleaned)) * 100);
+}
+
 export function formatCentsAsDollars(value: number | null | undefined, decimals: 0 | 2 = 2) {
   if (!value) {
     return formatCurrency(0, decimals);
