@@ -18,6 +18,7 @@ import { Sentry } from "~/integrations/sentry";
 import { AccountType } from "~/lib/constants";
 import { handleLoaderError, Responses } from "~/lib/responses.server";
 import { Toasts } from "~/lib/toast.server";
+import { contactName } from "~/lib/utils";
 import { cuid, number, optionalSelect, text } from "~/schemas/fields";
 import { AccountService } from "~/services.server/account";
 import { SessionService } from "~/services.server/session";
@@ -34,10 +35,10 @@ const schema = z.object({
 
 export const loader = async (args: LoaderFunctionArgs) => {
   const { params } = args;
-  try {
-    await SessionService.requireAdmin(args);
-    const orgId = await SessionService.requireOrgId(args);
+  const admin = await SessionService.requireAdmin(args);
+  const orgId = await SessionService.requireOrgId(args);
 
+  try {
     invariant(params.accountId, "accountId not found");
 
     const [account, accountTypes, users] = await db.$transaction([
@@ -67,12 +68,12 @@ export const loader = async (args: LoaderFunctionArgs) => {
       users,
     };
   } catch (e) {
-    handleLoaderError(e);
+    handleLoaderError(e, { userId: admin.id, orgId });
   }
 };
 
 export const action = async (args: ActionFunctionArgs) => {
-  await SessionService.requireAdmin(args);
+  const admin = await SessionService.requireAdmin(args);
   const orgId = await SessionService.requireOrgId(args);
 
   const result = await parseFormData(args.request, schema);
@@ -102,8 +103,8 @@ export const action = async (args: ActionFunctionArgs) => {
       description: "Great job.",
     });
   } catch (error) {
-    logger.error("Error updating account", { error });
-    Sentry.captureException(error);
+    logger.error("Error updating account");
+    Sentry.captureException(error, { extra: { userId: admin.id, orgId } });
     return Toasts.dataWithError(null, { message: "An unknown error occurred" }, { status: 500 });
   }
 };
@@ -137,7 +138,7 @@ export default function EditAccountPage() {
             scope={form.scope("userId")}
             placeholder="Select user"
             description="Link this account to a user. They will be able to see this account and all related transactions."
-            options={users.map((a) => ({ label: `${a.contact.firstName} ${a.contact.lastName}`, value: a.id }))}
+            options={users.map((a) => ({ label: contactName(a.contact), value: a.id }))}
           />
           <ButtonGroup>
             <SubmitButton isSubmitting={form.formState.isSubmitting}>Save</SubmitButton>

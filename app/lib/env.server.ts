@@ -9,9 +9,6 @@ const _serverEnv = z.object({
   // CI
   CI: z.string().optional(),
 
-  // Axiom
-  AXIOM_TOKEN: z.string(),
-
   // Clerk
   CLERK_SECRET_KEY: z.string().min(1),
   AUTH_DOMAIN: z.url(),
@@ -24,10 +21,6 @@ const _serverEnv = z.object({
   R2_BUCKET_URL: z.url(),
   R2_ACCESS_KEY_ID: z.string().min(1),
   R2_SECRET_ACCESS_KEY: z.string().min(1),
-
-  // AWS
-  AWS_SECRET_ACCESS_KEY: z.string().min(1),
-  AWS_ACCESS_KEY_ID: z.string().min(1),
 
   // Database
   DATABASE_URL: z.string().min(1),
