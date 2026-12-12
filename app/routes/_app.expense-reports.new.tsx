@@ -1,7 +1,7 @@
 import { render } from "@react-email/render";
-import { IconPaperclip, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconCamera, IconPaperclip, IconPlus, IconTrash } from "@tabler/icons-react";
 import { ReimbursementRequestEmail } from "emails/reimbursement-request";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Form, useActionData, useLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { z } from "zod/v4";
 
@@ -17,18 +17,21 @@ import { Label } from "~/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~/components/ui/select";
 import { Textarea } from "~/components/ui/textarea";
+import { useReceiptScan } from "~/hooks/useReceiptScan";
 import { Mailer } from "~/integrations/email.server";
 import { createLogger } from "~/integrations/logger.server";
 import { db } from "~/integrations/prisma.server";
 import { Sentry } from "~/integrations/sentry";
 import { CONFIG } from "~/lib/env.server";
 import {
+  isBlankLine,
   isSubmittable,
   lineProblems,
   reportTotalInCents,
   subtotalsByAccount,
   type ExpenseLine,
 } from "~/lib/expense-report";
+import { isEmptyReceipt, type ParsedReceipt } from "~/lib/receipt-ocr";
 import { Toasts } from "~/lib/toast.server";
 import { contactName, formatCentsAsDollars, getToday } from "~/lib/utils";
 import { ExpenseReportError, ExpenseReportService, type ExpenseReportSummary } from "~/services.server/expense-report";
@@ -140,19 +143,69 @@ function newLine(): ExpenseLine {
   };
 }
 
+/** A line pre-filled from a scanned receipt. Account and method still need to be
+ * chosen — OCR can't know which fund an expense belongs to. */
+function lineFromReceipt(parsed: ParsedReceipt): ExpenseLine {
+  return {
+    ...newLine(),
+    date: parsed.date ?? getToday(),
+    vendor: parsed.vendor ?? "",
+    amountInCents: parsed.amountInCents ?? 0,
+  };
+}
+
 export default function NewExpenseReportPage() {
   const { accounts, methods, receipts } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const serverError = actionData && "error" in actionData ? actionData.error : undefined;
 
   const [lines, setLines] = useState<Array<ExpenseLine>>([newLine()]);
+  const scan = useReceiptScan();
+  const scanInputRef = useRef<HTMLInputElement>(null);
+  const [scannedKey, setScannedKey] = useState<string | null>(null);
+  const atMaxLines = lines.length >= MAX_LINES;
 
   function updateLine(key: string, patch: Partial<ExpenseLine>) {
     setLines((prev) => prev.map((line) => (line.key === key ? { ...line, ...patch } : line)));
   }
+  function addLine() {
+    scan.reset();
+    setLines((prev) => [...prev, newLine()]);
+  }
   function removeLine(key: string) {
+    scan.reset();
     setLines((prev) => prev.filter((line) => line.key !== key));
   }
+
+  async function handleScanFile(file: File | undefined) {
+    if (!file) return;
+    const parsed = await scan.scan(file);
+    if (scanInputRef.current) scanInputRef.current.value = "";
+    if (!parsed || isEmptyReceipt(parsed)) return;
+
+    const line = lineFromReceipt(parsed);
+    setScannedKey(line.key);
+    setLines((prev) => {
+      if (prev.length === 1 && isBlankLine(prev[0])) return [line];
+      return prev.length < MAX_LINES ? [...prev, line] : prev;
+    });
+  }
+
+  function scanMessage(): { text: string; isError: boolean } | null {
+    if (scan.status === "error" && scan.error) return { text: scan.error, isError: true };
+    if (scan.status !== "done" || !scan.result) return null;
+    if (isEmptyReceipt(scan.result)) {
+      return {
+        text: "Couldn't find a total, date, or vendor on that receipt. Enter the details by hand.",
+        isError: true,
+      };
+    }
+    if (!lines.some((l) => l.key === scannedKey)) {
+      return { text: `The report already has ${MAX_LINES} expenses, so the receipt wasn't added.`, isError: true };
+    }
+    return { text: "Added a line from your receipt — check the amount and pick an account.", isError: false };
+  }
+  const scanNote = scanMessage();
 
   const total = reportTotalInCents(lines);
   const subtotals = subtotalsByAccount(lines);
@@ -194,16 +247,34 @@ export default function NewExpenseReportPage() {
             ))}
           </ol>
 
-          <Button
-            type="button"
-            variant="outline"
-            disabled={lines.length >= MAX_LINES}
-            onClick={() => setLines((prev) => [...prev, newLine()])}
-          >
-            <IconPlus className="mr-2 size-4" aria-hidden="true" />
-            Add expense
-          </Button>
-          {lines.length >= MAX_LINES ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" disabled={atMaxLines} onClick={addLine}>
+              <IconPlus className="mr-2 size-4" aria-hidden="true" />
+              Add expense
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={atMaxLines || scan.status === "scanning"}
+              onClick={() => scanInputRef.current?.click()}
+            >
+              <IconCamera className="mr-2 size-4" aria-hidden="true" />
+              {scan.status === "scanning" ? `Reading receipt… ${Math.round(scan.progress * 100)}%` : "Scan a receipt"}
+            </Button>
+            <input
+              ref={scanInputRef}
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              onChange={(e) => void handleScanFile(e.target.files?.[0])}
+            />
+            {scanNote ? (
+              <span className={scanNote.isError ? "text-destructive text-xs" : "text-muted-foreground text-xs"}>
+                {scanNote.text}
+              </span>
+            ) : null}
+          </div>
+          {atMaxLines ? (
             <p className="text-muted-foreground text-xs">A report can have up to {MAX_LINES} expenses.</p>
           ) : null}
 
@@ -261,15 +332,7 @@ function ExpenseLineCard({
   onChange: (patch: Partial<ExpenseLine>) => void;
   onRemove: () => void;
 }) {
-  // Show validation only once a line has been touched, so a fresh line isn't red.
-  const touched =
-    line.amountInCents > 0 ||
-    line.accountId !== "" ||
-    line.methodId !== null ||
-    line.date !== getToday() ||
-    line.vendor !== "" ||
-    line.description !== "";
-  const problems = touched ? lineProblems(line) : [];
+  const problems = !isBlankLine(line) ? lineProblems(line) : [];
 
   const [amountText, setAmountText] = useState(line.amountInCents > 0 ? (line.amountInCents / 100).toString() : "");
 

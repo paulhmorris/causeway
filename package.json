@@ -89,6 +89,7 @@
     "spin-delay": "^2.0.1",
     "tailwind-merge": "^3.3.1",
     "tailwindcss-animate": "^1.0.7",
+    "tesseract.js": "^5.1.1",
     "tiny-invariant": "^1.3.3",
     "use-debounce": "^10.0.5",
     "usehooks-ts": "^3.1.1",
@@ -147,7 +148,10 @@
     "@clerk/shared@3.13.0": true,
     "esbuild@0.25.4": true,
     "esbuild@0.28.1": true,
-    "prisma@6.12.0": true
+    "prisma@6.12.0": true,
+    "tesseract.js@5.1.1": false,
+    "@tailwindcss/oxide@4.1.11": true,
+    "@sentry/cli@2.50.0": true
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
