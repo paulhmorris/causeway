@@ -1,4 +1,4 @@
-import { ReimbursementRequestStatus } from "@prisma/client";
+import { Prisma, ReimbursementRequestStatus } from "@prisma/client";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 import { Link, redirect, useLoaderData, type LoaderFunctionArgs } from "react-router";
@@ -17,7 +17,7 @@ import { AccountBalanceCard } from "~/components/users/balance-card";
 import { db } from "~/integrations/prisma.server";
 import { AccountType } from "~/lib/constants";
 import { missingRequiredEmailWhere } from "~/lib/contact-health";
-import { sumTotals } from "~/lib/financial-summary";
+import { TRANSFER_CATEGORY_ID_LIST } from "~/lib/financial-summary";
 import { handleLoaderError } from "~/lib/responses.server";
 import { cn, formatCentsAsDollars } from "~/lib/utils";
 import { SessionService } from "~/services.server/session";
@@ -33,72 +33,79 @@ export async function loader(args: LoaderFunctionArgs) {
 
     const now = dayjs().utc();
     const yearStart = now.startOf("year");
-    const [accounts, reimbursementRequests, announcement, missingEmailCount, ytdTransactions] = await db.$transaction([
-      db.account.findMany({
-        select: {
-          id: true,
-          code: true,
-          description: true,
-          transactions: {
-            where: { voidedAt: null },
-            select: { amountInCents: true },
-          },
-        },
-        where: {
-          orgId,
-          typeId: AccountType.Operating,
-          isHidden: false,
-        },
-        orderBy: { code: "asc" },
-      }),
-
-      db.reimbursementRequest.findMany({
-        where: { orgId, status: ReimbursementRequestStatus.PENDING },
-        select: {
-          id: true,
-          amountInCents: true,
-          createdAt: true,
-          account: {
-            select: {
-              id: true,
-              code: true,
-              description: true,
+    const ytdWhere: Prisma.TransactionWhereInput = {
+      orgId,
+      voidedAt: null,
+      date: { gte: yearStart.toDate(), lte: now.endOf("day").toDate() },
+      OR: [{ categoryId: null }, { categoryId: { notIn: TRANSFER_CATEGORY_ID_LIST } }],
+    };
+    const [accounts, reimbursementRequests, announcement, missingEmailCount, ytdIncome, ytdExpense] =
+      await db.$transaction([
+        db.account.findMany({
+          select: {
+            id: true,
+            code: true,
+            description: true,
+            transactions: {
+              where: { voidedAt: null },
+              select: { amountInCents: true },
             },
           },
-          user: {
-            include: { contact: true },
+          where: {
+            orgId,
+            typeId: AccountType.Operating,
+            isHidden: false,
           },
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-      db.announcement.findFirst({
-        select: {
-          id: true,
-          title: true,
-          content: true,
-          createdAt: true,
-          updatedAt: true,
-          expiresAt: true,
-        },
-        where: {
-          orgId,
-          OR: [
-            {
-              expiresAt: { gt: dayjs().utc().toDate() },
-            },
-            { expiresAt: null },
-          ],
-        },
-        orderBy: { id: "desc" },
-      }),
-      db.contact.count({ where: { orgId, ...missingRequiredEmailWhere } }),
-      db.transaction.findMany({
-        where: { orgId, voidedAt: null, date: { gte: yearStart.toDate(), lte: now.endOf("day").toDate() } },
-        select: { amountInCents: true, categoryId: true },
-      }),
-    ]);
+          orderBy: { code: "asc" },
+        }),
 
-    const ytd = sumTotals(ytdTransactions);
+        db.reimbursementRequest.findMany({
+          where: { orgId, status: ReimbursementRequestStatus.PENDING },
+          select: {
+            id: true,
+            amountInCents: true,
+            createdAt: true,
+            account: {
+              select: {
+                id: true,
+                code: true,
+                description: true,
+              },
+            },
+            user: {
+              include: { contact: true },
+            },
+          },
+          orderBy: { createdAt: "desc" },
+        }),
+        db.announcement.findFirst({
+          select: {
+            id: true,
+            title: true,
+            content: true,
+            createdAt: true,
+            updatedAt: true,
+            expiresAt: true,
+          },
+          where: {
+            orgId,
+            OR: [
+              {
+                expiresAt: { gt: dayjs().utc().toDate() },
+              },
+              { expiresAt: null },
+            ],
+          },
+          orderBy: { id: "desc" },
+        }),
+        db.contact.count({ where: { orgId, ...missingRequiredEmailWhere } }),
+        db.transaction.aggregate({ where: { ...ytdWhere, amountInCents: { gt: 0 } }, _sum: { amountInCents: true } }),
+        db.transaction.aggregate({ where: { ...ytdWhere, amountInCents: { lt: 0 } }, _sum: { amountInCents: true } }),
+      ]);
+
+    const incomeInCents = ytdIncome._sum.amountInCents ?? 0;
+    const expenseInCents = -(ytdExpense._sum.amountInCents ?? 0);
+    const ytd = { incomeInCents, expenseInCents, netInCents: incomeInCents - expenseInCents };
     const pendingTotalInCents = reimbursementRequests.reduce((sum, r) => sum + r.amountInCents, 0);
 
     return {

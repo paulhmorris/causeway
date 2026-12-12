@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { TransactionCategory } from "~/lib/constants";
-import { summarizeFinancials, summaryToCsv, sumTotals, type SummarizableTransaction } from "~/lib/financial-summary";
+import { summarizeFinancials, summaryToCsv, type SummarizableTransaction } from "~/lib/financial-summary";
 
 function tx(over: Partial<SummarizableTransaction> = {}): SummarizableTransaction {
   return {
@@ -73,31 +72,6 @@ describe("summarizeFinancials", () => {
       byCategory: [],
       totals: { incomeInCents: 0, expenseInCents: 0, netInCents: 0 },
     });
-  });
-});
-
-describe("sumTotals", () => {
-  it("splits signed amounts into income, expense, and net", () => {
-    const amounts = [10000, -4000, 2500].map((amountInCents) => ({ amountInCents, categoryId: null }));
-    expect(sumTotals(amounts)).toEqual({
-      incomeInCents: 12500,
-      expenseInCents: 4000,
-      netInCents: 8500,
-    });
-  });
-
-  it("skips internal transfers", () => {
-    expect(
-      sumTotals([
-        { amountInCents: 5000, categoryId: null },
-        { amountInCents: 2000, categoryId: TransactionCategory.Internal_Transfer_Gain },
-        { amountInCents: -2000, categoryId: TransactionCategory.Internal_Transfer_Loss },
-      ]),
-    ).toEqual({ incomeInCents: 5000, expenseInCents: 0, netInCents: 5000 });
-  });
-
-  it("is all zeros for an empty list", () => {
-    expect(sumTotals([])).toEqual({ incomeInCents: 0, expenseInCents: 0, netInCents: 0 });
   });
 });
 

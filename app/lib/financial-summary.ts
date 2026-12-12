@@ -27,10 +27,11 @@ export type FinancialSummary = {
 const UNCATEGORIZED = "Uncategorized";
 
 /** Each transfer is a paired loss and gain that nets to zero; counting them would inflate income and expense. */
-const TRANSFER_CATEGORY_IDS = new Set<number | null>([
+export const TRANSFER_CATEGORY_ID_LIST = [
   TransactionCategory.Internal_Transfer_Gain,
   TransactionCategory.Internal_Transfer_Loss,
-]);
+];
+const TRANSFER_CATEGORY_IDS = new Set<number | null>(TRANSFER_CATEGORY_ID_LIST);
 
 /** Split one signed amount into its income and expense magnitudes. */
 function apply(totals: Totals, amountInCents: number): void {
@@ -44,15 +45,6 @@ function apply(totals: Totals, amountInCents: number): void {
 
 function emptyTotals(): Totals {
   return { incomeInCents: 0, expenseInCents: 0, netInCents: 0 };
-}
-
-/** Income/expense/net for bare signed amounts, excluding internal transfers; for callers that skip fund and category detail. */
-export function sumTotals(transactions: Array<Pick<SummarizableTransaction, "amountInCents" | "categoryId">>): Totals {
-  const totals = emptyTotals();
-  for (const t of transactions) {
-    if (!TRANSFER_CATEGORY_IDS.has(t.categoryId)) apply(totals, t.amountInCents);
-  }
-  return totals;
 }
 
 /** Income/expense/net overall, by fund (ordered by code), and by category (largest net first), excluding internal transfers. */

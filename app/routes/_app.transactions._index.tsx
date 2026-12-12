@@ -15,7 +15,7 @@ import { DataTable, DEFAULT_PAGE_SIZE } from "~/components/ui/data-table/data-ta
 import { DataTableColumnHeader } from "~/components/ui/data-table/data-table-column-header";
 import { Facet } from "~/components/ui/data-table/data-table-toolbar";
 import { db } from "~/integrations/prisma.server";
-import { cn, formatCentsAsDollars, transactionContactName } from "~/lib/utils";
+import { cn, formatCentsAsDollars, parseDollarsToCents, transactionContactName } from "~/lib/utils";
 import { SessionService } from "~/services.server/session";
 import { TransactionService } from "~/services.server/transaction";
 
@@ -27,11 +27,7 @@ export async function loader(args: LoaderFunctionArgs) {
   const take = Number(url.searchParams.get("pageSize") ?? DEFAULT_PAGE_SIZE);
   const skip = Number(url.searchParams.get("page") ?? 1) * take - take;
 
-  const search = url.searchParams
-    .get("s")
-    ?.replaceAll("$", "")
-    .replaceAll(".", "")
-    .replace(/[^\d-]/g, "");
+  const searchCents = parseDollarsToCents(url.searchParams.get("s"));
 
   const where: Prisma.TransactionFindManyArgs["where"] = {
     AND: [
@@ -45,13 +41,7 @@ export async function loader(args: LoaderFunctionArgs) {
             }
           : undefined,
       },
-      search
-        ? {
-            amountInCents: {
-              equals: Math.abs(Number(search)),
-            },
-          }
-        : {},
+      searchCents === null ? {} : { amountInCents: { in: [searchCents, -searchCents] } },
     ],
   };
 

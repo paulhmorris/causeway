@@ -9,6 +9,7 @@ import {
   safeRedirect,
   cn,
   formatCentsAsDollars,
+  parseDollarsToCents,
   formatCurrency,
   formatPhoneNumber,
   getAllSearchParams,
@@ -128,5 +129,21 @@ describe("transactionContactName", () => {
 
   it("shows the donor for normal gifts", () => {
     expect(transactionContactName({ isAnonymous: false, contact })).toBe("Jane Doe");
+  });
+});
+
+describe("parseDollarsToCents", () => {
+  it.each([
+    ["40", 4000],
+    ["$40.00", 4000],
+    ["-40.5", 4050],
+    ["$1,234.56", 123456],
+    [".5", 50],
+  ])("parses %s", (input, cents) => {
+    expect(parseDollarsToCents(input)).toBe(cents);
+  });
+
+  it.each([null, "", "abc", "1.234", "--4", "$"])("rejects %s", (input) => {
+    expect(parseDollarsToCents(input)).toBeNull();
   });
 });
