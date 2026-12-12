@@ -31,6 +31,8 @@ export async function loader(args: LoaderFunctionArgs) {
       return redirect("/dashboards/staff");
     }
 
+    const now = dayjs().utc();
+    const yearStart = now.startOf("year");
     const [accounts, reimbursementRequests, announcement, missingEmailCount, ytdTransactions] = await db.$transaction([
       db.account.findMany({
         select: {
@@ -90,9 +92,8 @@ export async function loader(args: LoaderFunctionArgs) {
         orderBy: { id: "desc" },
       }),
       db.contact.count({ where: { orgId, ...missingRequiredEmailWhere } }),
-      // Year-to-date activity for the headline income/expense/net tiles.
       db.transaction.findMany({
-        where: { orgId, voidedAt: null, date: { gte: dayjs().utc().startOf("year").toDate() } },
+        where: { orgId, voidedAt: null, date: { gte: yearStart.toDate(), lte: now.endOf("day").toDate() } },
         select: { amountInCents: true, categoryId: true },
       }),
     ]);
@@ -100,7 +101,16 @@ export async function loader(args: LoaderFunctionArgs) {
     const ytd = sumTotals(ytdTransactions);
     const pendingTotalInCents = reimbursementRequests.reduce((sum, r) => sum + r.amountInCents, 0);
 
-    return { accounts, reimbursementRequests, announcement, missingEmailCount, ytd, pendingTotalInCents };
+    return {
+      accounts,
+      reimbursementRequests,
+      announcement,
+      missingEmailCount,
+      ytd,
+      ytdYear: yearStart.year(),
+      ytdRange: { start: yearStart.format("YYYY-MM-DD"), end: now.format("YYYY-MM-DD") },
+      pendingTotalInCents,
+    };
   } catch (e) {
     handleLoaderError(e, { userId: user.id, orgId });
   }
@@ -110,11 +120,17 @@ export async function loader(args: LoaderFunctionArgs) {
 const DISMISSED_STORAGE_KEY = "dashboard-missing-email-dismissed-count";
 
 export default function Index() {
-  const { accounts, reimbursementRequests, announcement, missingEmailCount, ytd, pendingTotalInCents } =
-    useLoaderData<typeof loader>();
+  const {
+    accounts,
+    reimbursementRequests,
+    announcement,
+    missingEmailCount,
+    ytd,
+    ytdYear,
+    ytdRange,
+    pendingTotalInCents,
+  } = useLoaderData<typeof loader>();
   const [dismissedAtCount, setDismissedAtCount] = useLocalStorage(DISMISSED_STORAGE_KEY, 0);
-
-  const currentYear = dayjs().year();
 
   return (
     <>
@@ -145,10 +161,10 @@ export default function Index() {
         </div>
 
         <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Stat label={`Income (${currentYear})`} value={formatCentsAsDollars(ytd.incomeInCents)} tone="good" />
-          <Stat label={`Expenses (${currentYear})`} value={formatCentsAsDollars(ytd.expenseInCents)} />
+          <Stat label={`Income (${ytdYear})`} value={formatCentsAsDollars(ytd.incomeInCents)} tone="good" />
+          <Stat label={`Expenses (${ytdYear})`} value={formatCentsAsDollars(ytd.expenseInCents)} />
           <Stat
-            label={`Net (${currentYear})`}
+            label={`Net (${ytdYear})`}
             value={formatCentsAsDollars(ytd.netInCents)}
             tone={ytd.netInCents >= 0 ? "good" : "warning"}
           />
@@ -162,7 +178,7 @@ export default function Index() {
 
         <div className="mb-6 flex flex-wrap gap-2">
           <Button variant="outline" size="sm" asChild>
-            <Link to="/reports/financial" prefetch="intent">
+            <Link to={`/reports/financial?start=${ytdRange.start}&end=${ytdRange.end}`} prefetch="intent">
               Financial summary
             </Link>
           </Button>
@@ -213,8 +229,8 @@ function Stat({
       <p
         className={cn(
           "text-lg font-semibold tabular-nums",
-          tone === "good" && "text-success",
-          tone === "warning" && "text-warning",
+          tone === "good" && "text-green-700 dark:text-green-400",
+          tone === "warning" && "text-amber-700 dark:text-amber-400",
         )}
       >
         {value}
