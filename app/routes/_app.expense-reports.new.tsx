@@ -17,7 +17,7 @@ import { Label } from "~/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~/components/ui/select";
 import { Textarea } from "~/components/ui/textarea";
-import { useReceiptScan } from "~/hooks/useReceiptScan";
+import { SCANNABLE_IMAGE_TYPES, useReceiptScan } from "~/hooks/useReceiptScan";
 import { Mailer } from "~/integrations/email.server";
 import { createLogger } from "~/integrations/logger.server";
 import { db } from "~/integrations/prisma.server";
@@ -264,7 +264,7 @@ export default function NewExpenseReportPage() {
             <input
               ref={scanInputRef}
               type="file"
-              accept="image/*"
+              accept={SCANNABLE_IMAGE_TYPES.join(",")}
               className="sr-only"
               onChange={(e) => void handleScanFile(e.target.files?.[0])}
             />
