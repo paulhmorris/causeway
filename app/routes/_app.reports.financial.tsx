@@ -1,6 +1,5 @@
 import { IconCloudDownload } from "@tabler/icons-react";
 import dayjs from "dayjs";
-import customParseFormat from "dayjs/plugin/customParseFormat";
 import utc from "dayjs/plugin/utc";
 import { Form, Link, useLoaderData, type LoaderFunctionArgs } from "react-router";
 
@@ -11,76 +10,22 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "~/components/ui/table";
-import { db } from "~/integrations/prisma.server";
-import { summarizeFinancials, summaryToCsv, type FinancialSummary } from "~/lib/financial-summary";
-import { handleLoaderError, Responses } from "~/lib/responses.server";
+import { type FinancialSummary } from "~/lib/financial-summary";
+import { handleLoaderError } from "~/lib/responses.server";
 import { cn, formatCentsAsDollars } from "~/lib/utils";
+import { FinancialReportService } from "~/services.server/financial-report";
 import { SessionService } from "~/services.server/session";
 
-dayjs.extend(customParseFormat);
 dayjs.extend(utc);
-
-const DATE_FORMAT = "YYYY-MM-DD";
-
-/** Year to date, in the server's clock. Links into this page pass the user's local range instead. */
-function defaultRange() {
-  return { start: dayjs().startOf("year").format(DATE_FORMAT), end: dayjs().format(DATE_FORMAT) };
-}
 
 export async function loader(args: LoaderFunctionArgs) {
   const admin = await SessionService.requireAdmin(args);
   const orgId = await SessionService.requireOrgId(args);
-
-  const url = new URL(args.request.url);
-  const fallback = defaultRange();
-  const param = (name: string) => url.searchParams.get(name)?.trim() || null;
-  const start = param("start") ?? fallback.start;
-  const end = param("end") ?? fallback.end;
-
-  const isDate = (value: string) => dayjs.utc(value, DATE_FORMAT, true).isValid();
-  if (!isDate(start) || !isDate(end) || start > end) {
-    throw Responses.badRequest({ message: "Invalid date range" });
-  }
+  const range = FinancialReportService.parseRange(new URL(args.request.url));
 
   try {
-    // UTC bounds, matching how transaction dates are stored.
-    const gte = dayjs.utc(start).startOf("day").toDate();
-    const lte = dayjs.utc(end).endOf("day").toDate();
-
-    const transactions = await db.transaction.findMany({
-      where: { orgId, voidedAt: null, date: { gte, lte } },
-      select: {
-        amountInCents: true,
-        accountId: true,
-        account: { select: { code: true, description: true } },
-        categoryId: true,
-        category: { select: { name: true } },
-      },
-    });
-
-    const summary = summarizeFinancials(
-      transactions.map((t) => ({
-        amountInCents: t.amountInCents,
-        accountId: t.accountId,
-        accountCode: t.account.code,
-        accountDescription: t.account.description,
-        categoryId: t.categoryId,
-        categoryName: t.category?.name ?? null,
-      })),
-    );
-
-    if (url.searchParams.get("format") === "csv") {
-      const org = await db.organization.findUnique({ where: { id: orgId }, select: { name: true } });
-      const filename = `${org?.name ?? "causeway"}-financial-summary-${start}-to-${end}.csv`;
-      return new Response(summaryToCsv(summary, { start, end }), {
-        headers: {
-          "Content-Type": "text/csv; charset=utf-8",
-          "Content-Disposition": `attachment; filename="${filename.replace(/[^\w.\- ]/g, "")}"`,
-        },
-      });
-    }
-
-    return { summary, start, end, transactionCount: transactions.length };
+    const { summary, transactionCount } = await FinancialReportService.summarize(orgId, range);
+    return { summary, transactionCount, ...range };
   } catch (e) {
     handleLoaderError(e, { request: args.request, userId: admin.id, orgId });
   }
@@ -88,7 +33,7 @@ export async function loader(args: LoaderFunctionArgs) {
 
 export default function FinancialReportPage() {
   const { summary, start, end, transactionCount } = useLoaderData<typeof loader>();
-  const csvHref = `/reports/financial?${new URLSearchParams({ start, end, format: "csv" }).toString()}`;
+  const csvHref = `/api/reports/financial?${new URLSearchParams({ start, end }).toString()}`;
 
   return (
     <>
@@ -192,7 +137,9 @@ function SummaryTable({
                 <TableCell className="text-right tabular-nums">
                   {row.expenseInCents ? formatCentsAsDollars(row.expenseInCents) : "—"}
                 </TableCell>
-                <TableCell className={cn("text-right font-medium tabular-nums", row.netInCents < 0 && "text-warning")}>
+                <TableCell
+                  className={cn("text-right font-medium tabular-nums", row.netInCents < 0 && "text-destructive")}
+                >
                   {formatCentsAsDollars(row.netInCents)}
                 </TableCell>
               </TableRow>
@@ -222,7 +169,7 @@ function Figure({ label, value, emphasis }: { label: string; value: string; emph
         className={cn(
           "text-lg font-semibold tabular-nums",
           emphasis === "good" && "text-success",
-          emphasis === "warning" && "text-warning",
+          emphasis === "warning" && "text-destructive",
         )}
       >
         {value}
